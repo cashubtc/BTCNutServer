@@ -8,7 +8,11 @@ on:
       - 'Plugin/BTCPayServer.Plugins.Cashu/BTCPayServer.Plugins.Cashu.csproj'
 
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
   auto-tag-and-publish:
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       contents: write

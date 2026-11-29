@@ -5,6 +5,7 @@ on:
     branches: [ main, "feat/**" ]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   unit-tests:
