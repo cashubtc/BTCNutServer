@@ -47,7 +47,7 @@ jobs:
       - name: Run unit tests
         env:
           TESTS_POSTGRES: "User ID=postgres;Include Error Detail=true;Host=localhost;Port=5432;Database=btcpayserver"
-        run: dotnet test BTCPayserver.Plugins.Cashu.Tests/BTCPayserver.Plugins.Cashu.Tests.csproj --no-build -c Release --filter "Category!=Integration" -v n --collect:"XPlat Code Coverage" --results-directory ./coverage --logger trx
+        run: dotnet test BTCPayserver.Plugins.Cashu.Tests/BTCPayserver.Plugins.Cashu.Tests.csproj --no-build -c Release --filter "Category!=Integration" -v n --collect:"XPlat Code Coverage" --results-directory ./coverage --logger trx --logger "junit;LogFileName=junit.xml"
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
