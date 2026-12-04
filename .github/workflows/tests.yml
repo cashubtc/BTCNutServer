@@ -76,6 +76,23 @@ jobs:
         working-directory: BTCPayserver.Plugins.Cashu.Tests
         run: docker compose run --rm tests
 
+      - name: Log mint images and versions
+        if: always()
+        continue-on-error: true
+        working-directory: BTCPayserver.Plugins.Cashu.Tests
+        run: |
+          set +e
+          for mint in cdk-mint:3338 nutshell-mint:3339; do
+            svc=${mint%:*}; port=${mint#*:}
+            cid=$(docker compose ps -aq "$svc")
+            if [ -z "$cid" ]; then echo "$svc: no container"; continue; fi
+            img=$(docker inspect --format '{{.Image}}' "$cid")
+            docker inspect --format "$svc: configured={{.Config.Image}} state={{.State.Status}} image_id={{.Image}}" "$cid"
+            docker image inspect --format "$svc: repo_digests={{.RepoDigests}}" "$img"
+            info=$(curl -fsS --connect-timeout 3 --max-time 5 --retry 2 --retry-delay 2 --retry-all-errors "http://localhost:$port/v1/info" | jq -c '{name, version}')
+            echo "$svc: info=${info:-unavailable}"
+          done
+
       - name: Cleanup
         if: always()
         working-directory: BTCPayserver.Plugins.Cashu.Tests
