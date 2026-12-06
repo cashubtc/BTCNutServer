@@ -11,6 +11,7 @@ using BTCPayServer.Plugins.Cashu.Services;
 using BTCPayServer.Plugins.Cashu.Wallets;
 using DotNut;
 using DotNut.Abstractions;
+using DotNut.Abstractions.Handlers;
 using DotNut.ApiModels;
 using Microsoft.EntityFrameworkCore;
 using NBitcoin;
@@ -305,14 +306,15 @@ public class CashuLightningClient(
             .WithCounter(new DbCounter(dbContextFactory, storeId));
 
         const string unit = "sat";
-        var blankOutputs = new List<OutputData>();
-        var handler = await wallet
+        // only the quote is used from this handler; the empty blank-output list stops the
+        // builder deriving fee-reserve outputs (and advancing the counter) that would go unused.
+        // The melt handler is built below, once the blank outputs are known.
+        var quote = (await wallet
             .CreateMeltQuote()
             .WithUnit(unit)
-            .WithBlankOutputs(blankOutputs)
+            .WithBlankOutputs(new List<OutputData>())
             .WithInvoice(bolt11)
-            .ProcessAsyncBolt11(cancellation);
-        var quote = handler.GetQuote();
+            .ProcessAsyncBolt11(cancellation)).GetQuote();
 
         if (!BOLT11PaymentRequest.TryParse(bolt11, out var bolt11Parsed, network))
             throw new Exception($"Failed to parse BOLT11: {bolt11}");
@@ -430,8 +432,9 @@ public class CashuLightningClient(
         // The mint can return any excess left after input fees and the invoice.
         var maxChange = checked(meltTotal - meltInputs.ComputeFee(keysetFees) - quote.Amount);
         var outputCount = DotNut.Abstractions.Utils.CalculateNumberOfBlankOutputs(maxChange);
-        blankOutputs.AddRange(outputs.Take(outputCount));
+        var blankOutputs = outputs.Take(outputCount).ToList();
         payment.BlankOutputs = blankOutputs;
+        var handler = new MeltHandlerBolt11(wallet, quote, blankOutputs);
 
         // NUT-05 melts can settle asynchronously: the mint may answer with PENDING while the
         // lightning payment is in flight, and may still fail it afterwards. Only the quote state
