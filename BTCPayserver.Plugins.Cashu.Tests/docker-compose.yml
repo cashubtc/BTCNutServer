@@ -314,7 +314,6 @@ services:
     expose:
       - "3339"
     environment:
-      MINT_INPUT_FEE_PPK: "0"
       MINT_BACKEND_BOLT11_SAT: LndRestWallet
       MINT_LND_REST_ENDPOINT: http://mint_lnd:8080
       MINT_LND_REST_MACAROON: /lnd/data/chain/bitcoin/regtest/admin.macaroon
