@@ -27,6 +27,7 @@ services:
       TEST_CUSTOMERLND: "http://customer_lnd:8080/"
       TEST_CDK_MINT_URL: "http://cdk-mint:3338"
       TEST_NUTSHELL_MINT_URL: "http://nutshell-mint:3339"
+      TEST_MINT_LND: "http://mint_lnd:8080/"
       TEST_MINT_LND_MACAROON: "/mint_lnd_data/data/chain/bitcoin/regtest/admin.macaroon"
       # PlaywrightTester defaults to headed, which cannot start in a container without X
       PLAYWRIGHT_HEADLESS: "true"
@@ -313,6 +314,7 @@ services:
     expose:
       - "3339"
     environment:
+      MINT_INPUT_FEE_PPK: "0"
       MINT_BACKEND_BOLT11_SAT: LndRestWallet
       MINT_LND_REST_ENDPOINT: http://mint_lnd:8080
       MINT_LND_REST_MACAROON: /lnd/data/chain/bitcoin/regtest/admin.macaroon

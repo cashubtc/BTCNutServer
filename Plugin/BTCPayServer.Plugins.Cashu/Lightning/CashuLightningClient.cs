@@ -11,7 +11,6 @@ using BTCPayServer.Plugins.Cashu.Services;
 using BTCPayServer.Plugins.Cashu.Wallets;
 using DotNut;
 using DotNut.Abstractions;
-using DotNut.Abstractions.Handlers;
 using DotNut.ApiModels;
 using Microsoft.EntityFrameworkCore;
 using NBitcoin;
@@ -305,8 +304,12 @@ public class CashuLightningClient(
             .WithMnemonic(config.WalletMnemonic)
             .WithCounter(new DbCounter(dbContextFactory, storeId));
 
+        const string unit = "sat";
+        var blankOutputs = new List<OutputData>();
         var handler = await wallet
             .CreateMeltQuote()
+            .WithUnit(unit)
+            .WithBlankOutputs(blankOutputs)
             .WithInvoice(bolt11)
             .ProcessAsyncBolt11(cancellation);
         var quote = handler.GetQuote();
@@ -317,7 +320,6 @@ public class CashuLightningClient(
             ?? throw new Exception("BOLT11 missing payment hash");
 
         // save payment record before touching proofs
-        var blankOutputs = handler is MeltHandlerBolt11 h ? h.GetBlankOutputs() : null;
         var payment = new CashuLightningClientPayment
         {
             StoreId = storeId,
@@ -328,7 +330,6 @@ public class CashuLightningClient(
             Bolt11 = bolt11,
             Amount = LightMoney.Satoshis((long)quote.Amount),
             CreatedAt = DateTimeOffset.UtcNow,
-            BlankOutputs = blankOutputs,
         };
         db.LightningPayments.Add(payment);
         await db.SaveChangesAsync(cancellation);
@@ -366,6 +367,19 @@ public class CashuLightningClient(
             selectedTotal = sendResponse.Send.Aggregate(0UL, (acc, p) => acc + p.Amount);
         }
 
+        // the selector returns no proofs when the balance cannot cover the target; nothing
+        // has been reserved or sent to the mint yet, so drop the payment record and fail cleanly
+        if (sendResponse.Send.Count == 0 || selectedTotal < targetAmount)
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            return new PayResponse
+            {
+                Result = PayResult.Error,
+                ErrorDetail = $"Insufficient balance: payment needs {targetAmount} sat " +
+                              "including fee reserve and input fees"
+            };
+        }
+
         foreach (var proof in sendResponse.Send)
         {
             proofMap[proof].Status = ProofState.Reserved;
@@ -376,6 +390,13 @@ public class CashuLightningClient(
         var meltInputs = sendResponse.Send;
         var reservedProofs = sendResponse.Send.Select(p => proofMap[p]).ToList();
 
+        // Derive blanks before spending any swap inputs. Swap fees and retained
+        // proofs can only reduce the amount the mint will need to return.
+        var changeBound = checked(selectedTotal - inputFee - quote.Amount);
+        var capacity = DotNut.Abstractions.Utils.CalculateNumberOfBlankOutputs(changeBound);
+        var outputs = capacity == 0 ? [] :
+            await wallet.CreateOutputs(Enumerable.Repeat(1UL, capacity), unit, cancellation);
+        ulong swapFee = 0;
         if (selectedTotal > targetAmount)
         {
             var denominationLoss = selectedTotal - targetAmount;
@@ -387,7 +408,8 @@ public class CashuLightningClient(
                     .FromInputs(sendResponse.Send)
                     .ProcessAsync(cancellation);
 
-                var split = await wallet.SelectProofsToSend(swapped, targetAmount, true, cancellation);
+                swapFee = checked(selectedTotal - swapped.Aggregate(0UL, (sum, p) => checked(sum + p.Amount)));
+                var split = await wallet.SelectProofsToSend(swapped, baseTarget, true, cancellation);
 
                 foreach (var proof in sendResponse.Send)
                     proofMap[proof].Status = ProofState.Spent;
@@ -403,6 +425,13 @@ public class CashuLightningClient(
                 reservedProofs = toMeltStored;
             }
         }
+
+        var meltTotal = meltInputs.Aggregate(0UL, (sum, p) => checked(sum + p.Amount));
+        // The mint can return any excess left after input fees and the invoice.
+        var maxChange = checked(meltTotal - meltInputs.ComputeFee(keysetFees) - quote.Amount);
+        var outputCount = DotNut.Abstractions.Utils.CalculateNumberOfBlankOutputs(maxChange);
+        blankOutputs.AddRange(outputs.Take(outputCount));
+        payment.BlankOutputs = blankOutputs;
 
         // NUT-05 melts can settle asynchronously: the mint may answer with PENDING while the
         // lightning payment is in flight, and may still fail it afterwards. Only the quote state
@@ -434,20 +463,19 @@ public class CashuLightningClient(
         if (changeProofs.Count > 0)
             db.Proofs.AddRange(StoredProof.FromBatch(changeProofs, storeId, ProofState.Available));
 
-        var fee = targetAmount
-                  - changeProofs.Aggregate(0UL, (acc, p) => acc + p.Amount)
-                  - quote.Amount;
+        var change = changeProofs.Aggregate(0UL, (sum, p) => checked(sum + p.Amount));
+        var fee = LightMoney.Satoshis(checked((long)(meltTotal - change - quote.Amount + swapFee)));
         payment.QuoteState = "PAID";
         payment.PaidAt = DateTimeOffset.UtcNow;
         payment.Preimage = meltQuote.PaymentPreimage ?? string.Empty;
-        payment.FeeAmount = LightMoney.Satoshis((long)fee);
+        payment.FeeAmount = fee;
         await db.SaveChangesAsync(cancellation);
         await tx.CommitAsync(cancellation);
 
         return new PayResponse
         {
             Result = PayResult.Ok,
-            Details = new() { FeeAmount = LightMoney.Satoshis((long)fee) }
+            Details = new() { FeeAmount = fee }
         };
 
         // commits the reservation (payment PENDING, inputs Reserved) so the reconciler owns

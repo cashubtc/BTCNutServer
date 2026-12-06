@@ -1,8 +1,11 @@
+using System.Text.Json;
 using BTCPayServer.Lightning;
+using BTCPayServer.Plugins.Cashu.Data.enums;
 using BTCPayServer.Plugins.Cashu.Data.Models;
 using BTCPayServer.Plugins.Cashu.Lightning;
 using BTCPayserver.Plugins.Cashu.Tests.Unit;
 using BTCPayServer.Tests;
+using Microsoft.EntityFrameworkCore;
 using NBitcoin;
 using Xunit;
 using Mnemonic = DotNut.NBitcoin.BIP39.Mnemonic;
@@ -14,6 +17,7 @@ namespace BTCPayserver.Plugins.Cashu.Tests.Integration.E2E;
 public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetime
 {
     private MintListener? _listener;
+    private TestDbFactory? _db;
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
@@ -30,6 +34,18 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
 
     private string CdkMintUrl =>
         Environment.GetEnvironmentVariable("TEST_CDK_MINT_URL") ?? "http://localhost:3338";
+
+    private string NutshellMintUrl =>
+        Environment.GetEnvironmentVariable("TEST_NUTSHELL_MINT_URL") ?? "http://localhost:3339";
+
+    private string MintLndUrl =>
+        (
+            Environment.GetEnvironmentVariable("TEST_MINT_LND") ?? "http://localhost:35533"
+        ).TrimEnd('/');
+
+    private string MintLndMacaroonPath =>
+        Environment.GetEnvironmentVariable("TEST_MINT_LND_MACAROON")
+        ?? "/mint_lnd_data/data/chain/bitcoin/regtest/admin.macaroon";
 
     private string CustomerLndUrl =>
         (
@@ -143,43 +159,139 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
         );
     }
 
-    [Fact]
-    public async Task Pay_WithSufficientBalance_Succeeds()
+    /// <summary>
+    /// Outbound payment accounting. Expected values come from the mint's keyset fee rate (NUT-02),
+    /// the persisted proof rows and the routing fee mint_lnd actually paid,
+    /// not from CashuLightningClient's own fee arithmetic.
+    /// </summary>
+    [Theory]
+    [InlineData("cdk")]
+    [InlineData("nutshell")]
+    public async Task Pay_WithSufficientBalance_Succeeds(string mint)
     {
-        var (client, _) = await SetupClient();
+        var mintUrl = mint == "cdk" ? CdkMintUrl : NutshellMintUrl;
+        var (client, _) = await SetupClient(mintUrl: mintUrl);
+        var ct = TestContext.Current.CancellationToken;
 
         // Start listening BEFORE paying so we don't miss notifications
-        var invoiceListener = await client.Listen(TestContext.Current.CancellationToken);
+        var invoiceListener = await client.Listen(ct);
 
         // Fund the wallet: create invoice + pay it
         var invoice = await client.CreateInvoice(
             LightMoney.Satoshis(1000),
             "fund wallet",
             TimeSpan.FromMinutes(10),
-            TestContext.Current.CancellationToken
+            ct
         );
-
         await PayBolt11ViaLnd(invoice.BOLT11, CustomerLndUrl);
-
         var paid = await WaitForInvoicePaid(client, invoiceListener, invoice.Id);
-        helper.WriteLine($"Funded: {paid.Id}, status: {paid.Status}");
+        Assert.Equal(LightningInvoiceStatus.Paid, paid.Status);
 
-        // Check balance before paying
-        var balance = await client.GetBalance(TestContext.Current.CancellationToken);
-        helper.WriteLine(
-            $"Balance before pay: {balance.OffchainBalance.Local.ToUnit(LightMoneyUnit.Satoshi)} sat"
+        var keysetFeePpk = await GetKeysetFeesPpk(mintUrl);
+
+        // small payments out of a fresh 1000-sat wallet; the accounting must hold whichever
+        // proofs the wallet selects and whether or not it swaps before melting
+        foreach (var amount in new long[] { 10, 37 })
+        {
+            var before = await GetProofs(ProofState.Available);
+            var balanceBefore = before.Sum(p => (long)p.Amount);
+
+            var targetBolt11 = await CreateBolt11OnLnd(amount, MerchantLndUrl);
+            var payResponse = await client.Pay(targetBolt11, ct);
+            Assert.Equal(PayResult.Ok, payResponse.Result);
+
+            await using var db = _db!.CreateContext();
+            var payment = await db.LightningPayments.AsNoTracking()
+                .SingleAsync(p => p.StoreId == StoreId && p.Bolt11 == targetBolt11, ct);
+            Assert.Equal("PAID", payment.QuoteState);
+
+            var after = await GetProofs(ProofState.Available);
+            var walletCost = balanceBefore - after.Sum(p => (long)p.Amount);
+
+            // inputs the payment consumed: pre-existing proofs (swapped or melted directly) and,
+            // if a swap happened, the swap outputs that were melted
+            var consumed = await db.Proofs.AsNoTracking()
+                .Where(p => p.CashuLightningClientPaymentId == payment.Id).ToListAsync(ct);
+            Assert.All(consumed, p => Assert.Equal(ProofState.Spent, p.Status));
+            var beforeIds = before.Select(p => p.ProofId).ToHashSet();
+            var meltedSwapOutputs = consumed.Where(p => !beforeIds.Contains(p.ProofId)).ToList();
+            var swapInputs = meltedSwapOutputs.Count > 0
+                ? consumed.Where(p => beforeIds.Contains(p.ProofId)).ToList()
+                : [];
+            var meltInputs = meltedSwapOutputs.Count > 0 ? meltedSwapOutputs : consumed;
+            var inputFees = InputFee(swapInputs, keysetFeePpk) + InputFee(meltInputs, keysetFeePpk);
+            var lightningFee = await GetMintLndPaymentFeeSat(payment.PaymentHash);
+
+            helper.WriteLine(
+                $"[{mint}] pay {amount}: wallet cost {walletCost}, input fees {inputFees}, " +
+                $"ln fee {lightningFee}, reported fee {payResponse.Details?.FeeAmount?.ToUnit(LightMoneyUnit.Satoshi)}"
+            );
+
+            // no change is left with the mint: the wallet pays exactly amount + fees
+            Assert.Equal(amount + inputFees + lightningFee, walletCost);
+
+            // the reported fee is everything the wallet paid beyond the amount
+            Assert.Equal(LightMoney.Satoshis(walletCost - amount), payResponse.Details?.FeeAmount);
+            var lnPayment = await client.GetPayment(payment.PaymentHash, ct);
+            Assert.Equal(LightMoney.Satoshis(walletCost - amount), lnPayment.Fee);
+            Assert.Equal(LightMoney.Satoshis(walletCost), lnPayment.AmountSent);
+
+            var blanks = payment.BlankOutputs!.Select(o => Convert.ToHexString(o.Secret.GetBytes())).ToHashSet();
+            var returned = after.Where(p => blanks.Contains(Convert.ToHexString(p.Secret.GetBytes()))).Sum(p => (long)p.Amount);
+            var expectedChange = meltInputs.Sum(p => (long)p.Amount)
+                - InputFee(meltInputs, keysetFeePpk) - amount - lightningFee;
+            Assert.Equal(expectedChange, returned);
+            Assert.Equal(payResponse.Details?.FeeAmount, payment.FeeAmount);
+            helper.WriteLine($"Swap inputs: {swapInputs.Count}, returned change: {returned} sat");
+        }
+    }
+
+    /// <summary>
+    /// Paying more than the wallet holds must fail with PayResult.Error, not throw, and must
+    /// leave the wallet untouched: no proofs reserved or spent, no payment record left behind.
+    /// </summary>
+    [Theory]
+    [InlineData("cdk")]
+    [InlineData("nutshell")]
+    public async Task Pay_WithInsufficientBalance_ReturnsErrorAndLeavesProofsAvailable(string mint)
+    {
+        var mintUrl = mint == "cdk" ? CdkMintUrl : NutshellMintUrl;
+        var (client, _) = await SetupClient(mintUrl: mintUrl);
+        var ct = TestContext.Current.CancellationToken;
+
+        // empty wallet: the selector has nothing to choose from
+        var emptyResponse = await client.Pay(await CreateBolt11OnLnd(10, MerchantLndUrl), ct);
+        Assert.Equal(PayResult.Error, emptyResponse.Result);
+        Assert.Contains("Insufficient balance", emptyResponse.ErrorDetail);
+
+        // funded wallet asked for more than it holds
+        var invoiceListener = await client.Listen(ct);
+        var invoice = await client.CreateInvoice(
+            LightMoney.Satoshis(100),
+            "fund wallet",
+            TimeSpan.FromMinutes(10),
+            ct
         );
+        await PayBolt11ViaLnd(invoice.BOLT11, CustomerLndUrl);
+        var paid = await WaitForInvoicePaid(client, invoiceListener, invoice.Id);
+        Assert.Equal(LightningInvoiceStatus.Paid, paid.Status);
 
-        // Create a small BOLT11 on merchant_lnd to pay TO
-        var targetBolt11 = await CreateBolt11OnLnd(10, MerchantLndUrl);
-        helper.WriteLine($"Paying BOLT11: {targetBolt11}");
+        var before = await GetProofs(ProofState.Available);
+        Assert.Equal(100, before.Sum(p => (long)p.Amount));
 
-        var payResponse = await client.Pay(targetBolt11, TestContext.Current.CancellationToken);
+        var payResponse = await client.Pay(await CreateBolt11OnLnd(500, MerchantLndUrl), ct);
+        helper.WriteLine($"[{mint}] pay 500 with 100: {payResponse.Result}, {payResponse.ErrorDetail}");
+        Assert.Equal(PayResult.Error, payResponse.Result);
+        Assert.Contains("Insufficient balance", payResponse.ErrorDetail);
 
-        helper.WriteLine(
-            $"Pay result: {payResponse.Result}, fee: {payResponse.Details?.FeeAmount}"
+        var after = await GetProofs(ProofState.Available);
+        Assert.Equal(
+            before.Select(p => p.ProofId).OrderBy(id => id),
+            after.Select(p => p.ProofId).OrderBy(id => id)
         );
-        Assert.Equal(PayResult.Ok, payResponse.Result);
+        await using var db = _db!.CreateContext();
+        Assert.False(await db.Proofs.AnyAsync(p => p.StoreId == StoreId && p.Status != ProofState.Available, ct));
+        Assert.False(await db.LightningPayments.AnyAsync(p => p.StoreId == StoreId, ct));
     }
 
     [Fact]
@@ -316,7 +428,8 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
     }
 
     private async Task<(CashuLightningClient client, MintListener listener)> SetupClient(
-        bool includeSecret = true
+        bool includeSecret = true,
+        string? mintUrl = null
     )
     {
         // DbCounter uses raw SQL (Dapper), so we need a real PostgreSQL database
@@ -326,6 +439,7 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
         Environment.SetEnvironmentVariable("TESTS_POSTGRES", pgConn);
 
         var db = TestDbFactory.Create();
+        _db = db;
         var listener = db.CreateMintListener(helper);
         _listener = listener;
         await listener.StartAsync(CancellationToken.None);
@@ -348,7 +462,7 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
         await ctx.SaveChangesAsync();
 
         var client = new CashuLightningClient(
-            new Uri(CdkMintUrl),
+            new Uri(mintUrl ?? CdkMintUrl),
             StoreId,
             includeSecret ? secret.ToString() : null,
             db,
@@ -358,6 +472,43 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
         );
 
         return (client, listener);
+    }
+
+    private async Task<List<StoredProof>> GetProofs(ProofState state)
+    {
+        await using var db = _db!.CreateContext();
+        return await db.Proofs.AsNoTracking()
+            .Where(p => p.StoreId == StoreId && p.Status == state)
+            .ToListAsync();
+    }
+
+    // NUT-02: fee = ceil(sum of input_fee_ppk of the inputs / 1000), per mint operation
+    private static long InputFee(IEnumerable<StoredProof> inputs, Dictionary<string, long> ppk) =>
+        (inputs.Sum(p => ppk[p.Id.ToString()]) + 999) / 1000;
+
+    private static async Task<Dictionary<string, long>> GetKeysetFeesPpk(string mintUrl)
+    {
+        using var http = new HttpClient();
+        using var doc = JsonDocument.Parse(await http.GetStringAsync($"{mintUrl.TrimEnd('/')}/v1/keysets"));
+        return doc.RootElement.GetProperty("keysets").EnumerateArray().ToDictionary(
+            k => k.GetProperty("id").GetString()!,
+            k => k.TryGetProperty("input_fee_ppk", out var f) ? f.GetInt64() : 0L);
+    }
+
+    // routing fee mint_lnd actually paid for this payment hash (rounded up to whole sats)
+    private async Task<long> GetMintLndPaymentFeeSat(string paymentHash)
+    {
+        var macaroon = Convert.ToHexString(await File.ReadAllBytesAsync(MintLndMacaroonPath));
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Grpc-Metadata-macaroon", macaroon);
+        using var doc = JsonDocument.Parse(
+            await http.GetStringAsync($"{MintLndUrl}/v1/payments?max_payments=1000&reversed=true")
+        );
+        var payment = doc.RootElement.GetProperty("payments").EnumerateArray()
+            .Single(p => p.GetProperty("payment_hash").GetString() == paymentHash);
+        Assert.Equal("SUCCEEDED", payment.GetProperty("status").GetString());
+        var feeMsat = long.Parse(payment.GetProperty("fee_msat").GetString()!);
+        return (feeMsat + 999) / 1000;
     }
 
     private async Task PayBolt11ViaLnd(string bolt11, string lndUrl)
