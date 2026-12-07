@@ -5,6 +5,8 @@ using BTCPayServer.Plugins.Cashu.Data.Models;
 using BTCPayServer.Plugins.Cashu.Lightning;
 using BTCPayserver.Plugins.Cashu.Tests.Unit;
 using BTCPayServer.Tests;
+using DotNut.Api;
+using DotNut.ApiModels;
 using Microsoft.EntityFrameworkCore;
 using NBitcoin;
 using Xunit;
@@ -213,6 +215,11 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
             var consumed = await db.Proofs.AsNoTracking()
                 .Where(p => p.CashuLightningClientPaymentId == payment.Id).ToListAsync(ct);
             Assert.All(consumed, p => Assert.Equal(ProofState.Spent, p.Status));
+            // the mint is the authority: what the wallet marked spent must be spent there, and
+            // everything it still counts as balance must be unspent
+            Assert.NotEmpty(consumed);
+            await AssertMintProofStates(mintUrl, consumed, StateResponseItem.TokenState.SPENT);
+            await AssertMintProofStates(mintUrl, after, StateResponseItem.TokenState.UNSPENT);
             var beforeIds = before.Select(p => p.ProofId).ToHashSet();
             var meltedSwapOutputs = consumed.Where(p => !beforeIds.Contains(p.ProofId)).ToList();
             var swapInputs = meltedSwapOutputs.Count > 0
@@ -289,6 +296,7 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
             before.Select(p => p.ProofId).OrderBy(id => id),
             after.Select(p => p.ProofId).OrderBy(id => id)
         );
+        await AssertMintProofStates(mintUrl, after, StateResponseItem.TokenState.UNSPENT);
         await using var db = _db!.CreateContext();
         Assert.False(await db.Proofs.AnyAsync(p => p.StoreId == StoreId && p.Status != ProofState.Available, ct));
         Assert.False(await db.LightningPayments.AnyAsync(p => p.StoreId == StoreId, ct));
@@ -480,6 +488,22 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
         return await db.Proofs.AsNoTracking()
             .Where(p => p.StoreId == StoreId && p.Status == state)
             .ToListAsync();
+    }
+
+    // NUT-07: ask the mint for each proof's state, keyed by Y = hash_to_curve(secret). Uses
+    // DotNut's client so the response is parsed exactly as the plugin parses it.
+    private static async Task AssertMintProofStates(
+        string mintUrl, IEnumerable<StoredProof> proofs, StateResponseItem.TokenState expected)
+    {
+        var ys = proofs.Select(p => ((DotNut.PubKey)p.Secret.ToCurve()).ToString()).ToArray();
+        if (ys.Length == 0)
+            return;
+        using var http = new HttpClient { BaseAddress = new Uri(mintUrl) };
+        var api = new CashuHttpClient(http);
+        var response = await api.CheckState(new PostCheckStateRequest { Ys = ys });
+        var states = response.States.ToDictionary(s => s.Y.ToLowerInvariant(), s => s.State);
+        Assert.Equal(ys.Length, states.Count);
+        Assert.All(ys, y => Assert.Equal(expected, states[y]));
     }
 
     // NUT-02: fee = ceil(sum of input_fee_ppk of the inputs / 1000), per mint operation
