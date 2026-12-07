@@ -1,9 +1,12 @@
 #!/bin/sh
 set -e
 
-FILTERS="--filter Category=Integration"
+set -- --filter-trait "Category=Integration"
 if [ -n "$TEST_FILTERS" ]; then
-  FILTERS="--filter $TEST_FILTERS"
+  # Microsoft.Testing.Platform's --filter preserves VSTest filter expressions.
+  set -- --filter "$TEST_FILTERS"
 fi
 
-dotnet test -c "${CONFIGURATION_NAME:-Release}" $FILTERS --no-build -v n --logger "console;verbosity=normal" < /dev/null
+dotnet "bin/${CONFIGURATION_NAME:-Release}/net10.0/BTCPayserver.Plugins.Cashu.Tests.dll" "$@" \
+  --output Detailed --show-stdout Failed --show-stderr Failed --progress on --ansi off \
+  --report-gh --xunit-diagnostics on --long-running 180 < /dev/null

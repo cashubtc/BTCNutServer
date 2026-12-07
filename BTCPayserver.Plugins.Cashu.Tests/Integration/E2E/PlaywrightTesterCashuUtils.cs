@@ -9,6 +9,12 @@ namespace BTCPayserver.Plugins.Cashu.Tests.Integration.E2E;
 
 public static class PlaywrightTesterCashuUtils
 {
+    public static Task StartCashuAsync(this PlaywrightTester s)
+    {
+        s.Server.PayTester.DisableSSRFProtection = true;
+        return s.StartAsync();
+    }
+
     public static string GetCdkMintUrl() =>
         Environment.GetEnvironmentVariable("TEST_CDK_MINT_URL") ?? "http://localhost:3338";
 
@@ -182,7 +188,7 @@ public static class PlaywrightTesterCashuUtils
         }
 
         // Set up as Lightning node
-        var connString = $"type=cashu;mint-url={mintUrl};store-id={storeId};allowinsecure=true";
+        var connString = $"type=cashu;mint-url={mintUrl};store-id={storeId}";
         await s.GoToLightningSettings();
         await s.Page.ClickAsync("label[for=\"LightningNodeType-Custom\"]");
         await s.Page.FillAsync("#ConnectionString", connString);

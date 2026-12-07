@@ -6,6 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends chromium-driver
 WORKDIR /source
 
 # Copy csproj files first for layer caching during restore
+COPY global.json global.json
 COPY submodules/btcpayserver/Build/Common.csproj        submodules/btcpayserver/Build/Common.csproj
 COPY submodules/btcpayserver/BTCPayServer/BTCPayServer.csproj       submodules/btcpayserver/BTCPayServer/BTCPayServer.csproj
 COPY submodules/btcpayserver/BTCPayServer.Common/BTCPayServer.Common.csproj        submodules/btcpayserver/BTCPayServer.Common/BTCPayServer.Common.csproj
@@ -37,10 +38,8 @@ COPY BTCPayserver.Plugins.Cashu.Tests/.      BTCPayserver.Plugins.Cashu.Tests/.
 ARG CONFIGURATION_NAME=Release
 RUN cd BTCPayserver.Plugins.Cashu.Tests && dotnet build --configuration ${CONFIGURATION_NAME} -maxcpucount:1 /p:BuildInParallel=false
 
-# Install the Cashu plugin so BTCPay's PluginManager finds it at /root/.btcpayserver/Plugins.
-# The manifest is required, not optional: since 2.4.3 PluginManager.IsIncompatible treats a
-# blocklisted identifier with an unreadable version as incompatible, so a plugin installed
-# without its .json is refused and disabled before it ever loads.
+# Install Cashu in the default plugin directory used by CashuTestBase.
+# A version manifest is required for blocklisted plugin identifiers.
 RUN PLUGIN_DIR=/root/.btcpayserver/Plugins/BTCPayServer.Plugins.Cashu && \
     mkdir -p "$PLUGIN_DIR" && \
     cp /source/Plugin/BTCPayServer.Plugins.Cashu/bin/${CONFIGURATION_NAME}/net*/BTCPayServer.Plugins.Cashu.dll \

@@ -21,7 +21,7 @@ public class CashuWalletTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CashuWalletPageLoads()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -38,7 +38,7 @@ public class CashuWalletTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CashuStoreConfigPageLoads()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -53,7 +53,7 @@ public class CashuWalletTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task WalletShowsEmptyStateWhenNoFunds()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -71,7 +71,7 @@ public class CashuWalletTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task WalletShowsBalanceAfterReceivingPayment()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -104,7 +104,7 @@ public class CashuWalletTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CanExportTokenFromWallet()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -160,7 +160,7 @@ public class CashuWalletTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task TokenExportHistoryShowsExportedTokens()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -205,7 +205,7 @@ public class CashuWalletTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CanCheckTokenStates()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -239,7 +239,7 @@ public class CashuWalletTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CanRemoveSpentProofs()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -281,7 +281,7 @@ public class CashuWalletTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task MintInfoApiReturnsValidData()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 

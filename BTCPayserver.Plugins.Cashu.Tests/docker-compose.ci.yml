@@ -1,0 +1,18 @@
+# Tests use the Compose network; publishing host ports only risks collisions.
+services:
+  nbxplorer:
+    ports: !reset []
+  bitcoind:
+    ports: !reset []
+  postgres:
+    ports: !reset []
+  merchant_lnd:
+    ports: !reset []
+  customer_lnd:
+    ports: !reset []
+  mint_lnd:
+    ports: !reset []
+  cdk-mint:
+    ports: !reset []
+  nutshell-mint:
+    ports: !reset []

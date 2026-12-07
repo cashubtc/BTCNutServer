@@ -31,7 +31,7 @@ namespace BTCPayserver.Plugins.Cashu.Tests
         {
             string mintUrl = "https://examplemint.com";
 
-            var client = CashuUtils.GetCashuHttpClient(mintUrl);
+            using var client = TestMintClients.Factory.Create(mintUrl);
 
             Assert.NotNull(client);
         }
@@ -41,14 +41,14 @@ namespace BTCPayserver.Plugins.Cashu.Tests
         {
             string invalidUrl = "invalid-url";
 
-            Assert.Throws<UriFormatException>(() => CashuUtils.GetCashuHttpClient(invalidUrl));
+            Assert.Throws<UriFormatException>(() => TestMintClients.Factory.Create(invalidUrl));
         }
 
         [Fact]
         public async Task GetCashuHttpClient_TimeoutExceeded_ThrowsTimeoutException()
         {
             var mintUrl = "https://nofees.testnut.cashu.space";
-            var client = CashuUtils.GetCashuHttpClient(mintUrl);
+            using var client = TestMintClients.Factory.Create(mintUrl);
 
             await Assert.ThrowsAsync<TaskCanceledException>(async () =>
                 await client.GetKeysets(
@@ -70,7 +70,7 @@ namespace BTCPayserver.Plugins.Cashu.Tests
             //TestNut returns mainnet invoice
             var network = Network.Main;
 
-            var result = await CashuUtils.GetTokenSatRate(deserialized, network);
+            var result = await CashuUtils.GetTokenSatRate(deserialized, network, TestMintClients.Factory);
             // Assert one usd token to be 12 sat (18.04.2025)
             Assert.True(result <= 11 || result >= 13);
         }

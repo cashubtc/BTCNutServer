@@ -34,7 +34,8 @@ public class UICashuWalletController(
     MintManager mintManager,
     StatefulWalletFactory walletFactory,
     FailedTransactionsPoller failedTransactionsPoller,
-    ILogger<UICashuWalletController> logger)
+    ILogger<UICashuWalletController> logger,
+    CashuHttpClientFactory clientFactory)
     : Controller
 {
     private StoreData? StoreData => HttpContext.GetStoreDataOrNull();
@@ -76,7 +77,7 @@ public class UICashuWalletController(
         {
             try
             {
-                using var cashuHttpClient = CashuUtils.GetCashuHttpClient(mint);
+                using var cashuHttpClient = clientFactory.Create(mint);
                 var keysets = await cashuHttpClient.GetKeysets();
 
                 var localProofs = await db
@@ -443,7 +444,8 @@ public class UICashuWalletController(
 
         try
         {
-            var info = await Wallet.Create().WithMint(uri.AbsoluteUri.TrimEnd('/')).GetInfo();
+            using var wallet = clientFactory.CreateWallet(uri.AbsoluteUri);
+            var info = await wallet.GetInfo();
 
             var dto = new
             {
@@ -496,7 +498,7 @@ public class UICashuWalletController(
                     try
                     {
                         // we dont care about keyset sync here. nor the unit
-                        var wallet = Wallet.Create().WithMint(mint).WithKeysetSync(false);
+                        using var wallet = clientFactory.CreateWallet(mint).WithKeysetSync(false);
 
                         var allProofs = tokens
                             .Where(t => t.Proofs is { Count: > 0 })
@@ -605,7 +607,7 @@ public class UICashuWalletController(
 
             try
             {
-                var wallet = Wallet.Create().WithMint(mintUrl).WithKeysetSync(false);
+                using var wallet = clientFactory.CreateWallet(mintUrl).WithKeysetSync(false);
                 var dotnutProofs = proofs.Select(p => p.ToDotNutProof()).ToList();
                 var states = await wallet.CheckState(dotnutProofs);
 

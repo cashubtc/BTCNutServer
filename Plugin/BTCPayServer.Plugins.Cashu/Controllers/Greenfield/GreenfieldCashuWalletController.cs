@@ -34,7 +34,8 @@ public class GreenfieldCashuWalletController(
     StatefulWalletFactory walletFactory,
     MintManager mintManager,
     RestoreService restoreService,
-    ILogger<GreenfieldCashuWalletController> logger
+    ILogger<GreenfieldCashuWalletController> logger,
+    CashuHttpClientFactory clientFactory
 ) : ControllerBase
 {
     private StoreData? StoreData => HttpContext.GetStoreDataOrNull();
@@ -196,7 +197,7 @@ public class GreenfieldCashuWalletController(
         {
             try
             {
-                using var cashuHttpClient = CashuUtils.GetCashuHttpClient(mint);
+                using var cashuHttpClient = clientFactory.Create(mint);
                 var keysets = await cashuHttpClient.GetKeysets();
 
                 var localProofs = await db.Proofs
@@ -255,7 +256,7 @@ public class GreenfieldCashuWalletController(
                 var tokens = group.ToList();
                 try
                 {
-                    var wallet = Wallet.Create().WithMint(mint).WithKeysetSync(false);
+                    using var wallet = clientFactory.CreateWallet(mint).WithKeysetSync(false);
                     var allProofs = tokens
                         .Where(t => t.Proofs is { Count: > 0 })
                         .SelectMany(t => t.Proofs!)
@@ -339,7 +340,7 @@ public class GreenfieldCashuWalletController(
                 var proofs = group.ToList();
                 try
                 {
-                    var wallet = Wallet.Create().WithMint(mintUrl).WithKeysetSync(false);
+                    using var wallet = clientFactory.CreateWallet(mintUrl).WithKeysetSync(false);
                     var states = await wallet.CheckState(proofs.Select(p => p.ToDotNutProof()).ToList());
                     var spent = proofs
                         .Zip(states.States, (p, s) => (Item: p, Spent: s.State == DotNut.ApiModels.StateResponseItem.TokenState.SPENT))

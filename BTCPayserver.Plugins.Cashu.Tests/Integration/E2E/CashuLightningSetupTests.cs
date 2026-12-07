@@ -16,7 +16,7 @@ public class CashuLightningSetupTests(ITestOutputHelper helper) : UnitTestBase(h
     public async Task CanGenerateLightningClientSecret()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -60,7 +60,7 @@ public class CashuLightningSetupTests(ITestOutputHelper helper) : UnitTestBase(h
     public async Task CanSetupCashuAsLightningNode()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -73,8 +73,7 @@ public class CashuLightningSetupTests(ITestOutputHelper helper) : UnitTestBase(h
         await s.Page.Locator("button", new() { HasText = "Generate Secret" }).ClickAsync();
         await s.Page.WaitForURLAsync(new Regex("cashu/settings"), new() { Timeout = 10_000 });
 
-        // Build connection string with allowinsecure for HTTP mint in regtest
-        var connString = $"type=cashu;mint-url={CdkMintUrl};store-id={storeId};allowinsecure=true";
+        var connString = $"type=cashu;mint-url={CdkMintUrl};store-id={storeId}";
         helper.WriteLine($"Connection string: {connString}");
 
         // Go to Lightning setup and configure Cashu as custom node
@@ -103,7 +102,7 @@ public class CashuLightningSetupTests(ITestOutputHelper helper) : UnitTestBase(h
     public async Task LightningInvoiceCheckoutShowsAfterCashuNodeSetup()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -136,7 +135,7 @@ public class CashuLightningSetupTests(ITestOutputHelper helper) : UnitTestBase(h
     public async Task CanRotateLightningClientSecret()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -175,7 +174,7 @@ public class CashuLightningSetupTests(ITestOutputHelper helper) : UnitTestBase(h
     public async Task CanSaveFeeSettings()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -212,7 +211,7 @@ public class CashuLightningSetupTests(ITestOutputHelper helper) : UnitTestBase(h
     public async Task CanRemoveWallet()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 

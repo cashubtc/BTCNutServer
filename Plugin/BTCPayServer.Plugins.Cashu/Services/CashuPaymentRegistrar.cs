@@ -29,7 +29,8 @@ public class CashuPaymentRegistrar(
     PaymentService paymentService,
     ILogger<CashuPaymentRegistrar> logs,
     MintManager mintManager,
-    CashuDbContextFactory cashuDbContextFactory
+    CashuDbContextFactory cashuDbContextFactory,
+    CashuHttpClientFactory clientFactory
     )
 {
 
@@ -144,7 +145,8 @@ public class CashuPaymentRegistrar(
         var singleUnitPrice = await CashuUtils.GetTokenSatRate(
             ftx.MintUrl,
             ftx.Unit,
-            handler.Network.NBitcoinNetwork
+            handler.Network.NBitcoinNetwork,
+            clientFactory
         );
 
         var isOld = ftx is { InputAmount: 0, InputProofsJson: null };

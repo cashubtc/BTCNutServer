@@ -231,7 +231,8 @@ public class MintListenerTests(ITestOutputHelper output)
             db,
             mintListener,
             db.CreateMintManager(),
-            NBitcoin.Network.RegTest
+            NBitcoin.Network.RegTest,
+            TestMintClients.Factory
         );
 
         var invoiceListener = await client.Listen(TestContext.Current.CancellationToken);
@@ -266,7 +267,8 @@ public class MintListenerTests(ITestOutputHelper output)
             db,
             mintListener,
             db.CreateMintManager(),
-            NBitcoin.Network.RegTest
+            NBitcoin.Network.RegTest,
+            TestMintClients.Factory
         );
 
         var invoiceListener = await client.Listen(TestContext.Current.CancellationToken);
@@ -300,7 +302,8 @@ public class MintListenerTests(ITestOutputHelper output)
             db,
             mintListener,
             db.CreateMintManager(),
-            NBitcoin.Network.RegTest
+            NBitcoin.Network.RegTest,
+            TestMintClients.Factory
         );
 
         var invoiceListener = await client.Listen(TestContext.Current.CancellationToken);
