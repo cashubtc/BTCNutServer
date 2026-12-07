@@ -218,8 +218,14 @@ public class CashuLightningClient(
         CancellationToken cancellation = default)
     {
         await using var db = dbContextFactory.CreateContext();
+        // an invoice can have several attempts (a failed one, then a successful retry):
+        // report the settled one if any, otherwise the latest
         var payment = await db.LightningPayments
-            .FirstOrDefaultAsync(p => p.PaymentHash == paymentHash && p.StoreId == storeId, cancellation);
+            .Where(p => p.PaymentHash == paymentHash && p.StoreId == storeId)
+            .OrderByDescending(p => p.QuoteState == "PAID")
+            .ThenByDescending(p => p.CreatedAt)
+            .ThenByDescending(p => p.Id)
+            .FirstOrDefaultAsync(cancellation);
         return payment?.ToLightningPayment();
     }
 

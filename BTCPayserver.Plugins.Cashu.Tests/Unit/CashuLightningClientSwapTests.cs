@@ -104,10 +104,12 @@ public class CashuLightningClientSwapTests(ITestOutputHelper output) : IAsyncLif
     /// The swap is worthwhile and the mint processes it, but returns proofs worth less than
     /// requested (every output signed as 1 sat, worthless at 1000 ppk), so the melt cannot be
     /// funded. The swap's result must be committed - the input spent, every returned proof
-    /// available - and the payment must fail cleanly without a melt.
+    /// available - and the payment must fail cleanly without a melt. Once the wallet is funded,
+    /// retrying the same invoice succeeds, and GetPayment must report that settled attempt
+    /// rather than the failed one recorded for the same payment hash.
     /// </summary>
     [Fact]
-    public async Task Pay_SwapReturnsProofsThatCannotFundMelt_KeepsSwapResultAndFails()
+    public async Task Pay_SwapReturnsProofsThatCannotFundMelt_KeepsSwapResultAndRetryIsReported()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var mint = new FakeMint(inputFeePpk: 1000)
@@ -135,10 +137,36 @@ public class CashuLightningClientSwapTests(ITestOutputHelper output) : IAsyncLif
         var balance = await client.GetBalance(ct);
         Assert.Equal(LightMoney.Satoshis(available.Count), balance.OffchainBalance.Local);
 
-        await using var ctx = db.CreateContext();
-        var payment = await ctx.LightningPayments.AsNoTracking().SingleAsync(p => p.StoreId == StoreId, ct);
-        Assert.Equal("UNPAID", payment.QuoteState);
-        Assert.Null(payment.FeeAmount);
+        await using (var ctx = db.CreateContext())
+        {
+            var payment = await ctx.LightningPayments.AsNoTracking().SingleAsync(p => p.StoreId == StoreId, ct);
+            Assert.Equal("UNPAID", payment.QuoteState);
+            Assert.Null(payment.FeeAmount);
+
+            // fund the wallet (as if a payment were received) and let the mint behave
+            ctx.Proofs.Add(new StoredProof(mint.IssueProof(32), StoreId, ProofState.Available));
+            await ctx.SaveChangesAsync(ct);
+        }
+        mint.SwapSignsEverythingAsOneSat = false;
+
+        var retry = await client.Pay(Bolt11, ct);
+        output.WriteLine($"retry: {retry.Result} {retry.ErrorDetail} fee {retry.Details?.FeeAmount}");
+        Assert.Equal(PayResult.Ok, retry.Result);
+
+        await using var check = db.CreateContext();
+        var attempts = await check.LightningPayments.AsNoTracking()
+            .Where(p => p.StoreId == StoreId).ToListAsync(ct);
+        Assert.Equal(2, attempts.Count);
+        Assert.Single(attempts.Select(p => p.PaymentHash).Distinct());
+        var settled = Assert.Single(attempts, p => p.QuoteState == "PAID");
+        Assert.Single(attempts, p => p.QuoteState == "UNPAID");
+
+        var reported = await client.GetPayment(settled.PaymentHash, ct);
+        Assert.Equal(LightningPaymentStatus.Complete, reported.Status);
+        Assert.False(string.IsNullOrEmpty(settled.Preimage));
+        Assert.Equal(settled.Preimage, reported.Preimage);
+        Assert.Equal(retry.Details?.FeeAmount, reported.Fee);
+        Assert.Equal(settled.FeeAmount, reported.Fee);
     }
 
     /// <summary>
@@ -162,5 +190,50 @@ public class CashuLightningClientSwapTests(ITestOutputHelper output) : IAsyncLif
         Assert.Equal(LightMoney.Satoshis(0), response.Details?.FeeAmount);
         Assert.Equal(4UL, (await Proofs(db, ProofState.Available)).Aggregate(0UL, (s, p) => s + p.Amount));
         Assert.Empty(await Proofs(db, ProofState.Reserved));
+    }
+
+    /// <summary>
+    /// With several attempts for one payment hash, GetPayment reports the settled attempt even
+    /// when a later one failed, otherwise the latest attempt. Rows are inserted so that the
+    /// insertion order disagrees with the expected answer.
+    /// </summary>
+    [Fact]
+    public async Task GetPayment_SeveralAttempts_PrefersPaidThenLatest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var db = TestDbFactory.Create();
+        var now = DateTimeOffset.UtcNow;
+        CashuLightningClientPayment Attempt(string hash, string state, TimeSpan age, string preimage = "") => new()
+        {
+            StoreId = StoreId,
+            Mint = "https://mint.test",
+            QuoteId = Guid.NewGuid().ToString(),
+            QuoteState = state,
+            PaymentHash = hash,
+            Bolt11 = "lnbc...",
+            Amount = LightMoney.Satoshis(50),
+            CreatedAt = now - age,
+            Preimage = preimage,
+        };
+        await using (var ctx = db.CreateContext())
+        {
+            ctx.LightningPayments.Add(Attempt("settled", "UNPAID", TimeSpan.Zero));
+            await ctx.SaveChangesAsync(ct);
+            ctx.LightningPayments.Add(Attempt("settled", "PAID", TimeSpan.FromMinutes(5), preimage: "aa11"));
+            await ctx.SaveChangesAsync(ct);
+            ctx.LightningPayments.Add(Attempt("unsettled", "UNPAID", TimeSpan.FromMinutes(5)));
+            await ctx.SaveChangesAsync(ct);
+            ctx.LightningPayments.Add(Attempt("unsettled", "PENDING", TimeSpan.Zero));
+            await ctx.SaveChangesAsync(ct);
+        }
+        var client = new CashuLightningClient(
+            new Uri("https://mint.test"), StoreId, null, db, db.CreateMintListener(output), db.CreateMintManager(), Network.Main);
+
+        var settled = await client.GetPayment("settled", ct);
+        Assert.Equal(LightningPaymentStatus.Complete, settled.Status);
+        Assert.Equal("aa11", settled.Preimage);
+
+        var unsettled = await client.GetPayment("unsettled", ct);
+        Assert.Equal(LightningPaymentStatus.Pending, unsettled.Status);
     }
 }
