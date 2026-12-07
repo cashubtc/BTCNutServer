@@ -404,18 +404,38 @@ public class CashuLightningClient(
             var denominationLoss = selectedTotal - targetAmount;
             var swapFeeEstimate = sendResponse.Send.ComputeFee(keysetFees);
 
-            if (denominationLoss > swapFeeEstimate)
+            if (denominationLoss > swapFeeEstimate
+                && await SwapOutputsCanFundMeltAsync(selectedTotal - swapFeeEstimate))
             {
                 var swapped = await wallet.Swap()
                     .FromInputs(sendResponse.Send)
                     .ProcessAsync(cancellation);
 
-                swapFee = checked(selectedTotal - swapped.Aggregate(0UL, (sum, p) => checked(sum + p.Amount)));
                 var split = await wallet.SelectProofsToSend(swapped, baseTarget, true, cancellation);
 
                 foreach (var proof in sendResponse.Send)
                     proofMap[proof].Status = ProofState.Spent;
 
+                if (split.Send.Count == 0)
+                {
+                    // the mint has spent the swap inputs, so keep the swap's result even though
+                    // its proofs cannot fund the melt (e.g. the mint returned fewer or smaller
+                    // proofs than requested): inputs stay spent, every swapped proof becomes
+                    // available, and nothing is sent to melt. Not cancellable, like
+                    // CommitUnsettledPaymentAsync - dropping this state would strand the proofs.
+                    db.Proofs.AddRange(StoredProof.FromBatch(swapped, storeId, ProofState.Available));
+                    payment.QuoteState = "UNPAID";
+                    await db.SaveChangesAsync(CancellationToken.None);
+                    await tx.CommitAsync(CancellationToken.None);
+                    return new PayResponse
+                    {
+                        Result = PayResult.Error,
+                        ErrorDetail = "The mint's swap returned proofs that cannot cover the payment " +
+                                      "after input fees; they were kept in the wallet"
+                    };
+                }
+
+                swapFee = checked(selectedTotal - swapped.Aggregate(0UL, (sum, p) => checked(sum + p.Amount)));
                 var toMeltStored = StoredProof
                     .FromBatch(split.Send, storeId, ProofState.Reserved, payment.Id).ToList();
                 db.Proofs.AddRange(toMeltStored);
@@ -480,6 +500,28 @@ public class CashuLightningClient(
             Result = PayResult.Ok,
             Details = new() { FeeAmount = fee }
         };
+
+        // A swap only helps if its outputs can still fund the melt after their own input fees:
+        // with high keyset fees, small swap outputs may be worth less than the proofs they
+        // replace. DotNut splits the swapped amount into the active keyset's denominations,
+        // so predict those proofs and run the same selection the melt will make on them.
+        async Task<bool> SwapOutputsCanFundMeltAsync(ulong swapAmount)
+        {
+            var keysetId = await wallet.GetActiveKeysetId(unit, cancellation);
+            var keyset = keysetId is null ? null : await wallet.GetKeys(keysetId, true, false, cancellation);
+            if (keysetId is null || keyset is null)
+                return false;
+            var predicted = DotNut.Abstractions.Utils.SplitToProofsAmounts(swapAmount, keyset.Keys)
+                .Select(amount => new Proof
+                {
+                    Amount = amount,
+                    Id = keysetId,
+                    Secret = new StringSecret(Guid.NewGuid().ToString())
+                })
+                .ToList();
+            var selection = await wallet.SelectProofsToSend(predicted, baseTarget, true, cancellation);
+            return selection.Send.Count > 0;
+        }
 
         // commits the reservation (payment PENDING, inputs Reserved) so the reconciler owns
         // the outcome. not cancellable - dropping this state would strand the proofs.
