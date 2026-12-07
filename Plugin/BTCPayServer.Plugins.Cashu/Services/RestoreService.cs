@@ -26,14 +26,17 @@ public class RestoreService : IHostedService
     private readonly ConcurrentQueue<RestoreJob> _restoreQueue = new();
     private readonly CashuDbContextFactory _dbContextFactory;
     private readonly MintManager _mintManager;
+    private readonly CashuHttpClientFactory _clientFactory;
     private CancellationTokenSource? _cancellationTokenSource;
     private Task? _processingTask;
 
-    public RestoreService(ILogger<RestoreService> logger, CashuDbContextFactory dbContextFactory, MintManager mintManager)
+    public RestoreService(ILogger<RestoreService> logger, CashuDbContextFactory dbContextFactory, MintManager mintManager,
+        CashuHttpClientFactory clientFactory)
     {
         _logger = logger;
         _dbContextFactory = dbContextFactory;
         _mintManager = mintManager;
+        _clientFactory = clientFactory;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -264,9 +267,9 @@ public class RestoreService : IHostedService
         CancellationToken ct
     )
     {
-        var mint = CashuUtils.GetCashuHttpClient(mintUrl);
+        using var mint = _clientFactory.Create(mintUrl);
         var counter = new DbCounter(_dbContextFactory, storeId);
-        var wallet = Wallet.Create().WithMint(mint).WithMnemonic(seed).WithCounter(counter);
+        using var wallet = Wallet.Create().WithMint(mint).WithMnemonic(seed).WithCounter(counter);
 
         var proofs = await wallet.Restore().ProcessAsync(ct);
 

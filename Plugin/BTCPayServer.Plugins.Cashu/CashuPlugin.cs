@@ -1,4 +1,6 @@
+using System;
 using BTCPayServer.Abstractions.Contracts;
+using BTCPayServer.Plugins.Cashu.CashuAbstractions;
 using BTCPayServer.Plugins.Cashu.Services;
 using BTCPayServer.Abstractions.Models;
 using BTCPayServer.Hosting;
@@ -19,7 +21,7 @@ public class CashuPlugin : BaseBTCPayServerPlugin
     public const string PluginNavKey = nameof(CashuPlugin) + "Nav";
     public override IBTCPayServerPlugin.PluginDependency[] Dependencies { get; } =
         {
-            new() { Identifier = nameof(BTCPayServer), Condition = ">=2.4.3" },
+            new() { Identifier = nameof(BTCPayServer), Condition = ">=2.5.0" },
         };
 
     internal static readonly PaymentMethodId CashuPmid = new("CASHU");
@@ -27,6 +29,11 @@ public class CashuPlugin : BaseBTCPayServerPlugin
 
     public override void Execute(IServiceCollection services)
     {
+        services.AddHttpClient(CashuHttpClientFactory.ClientName, client =>
+                client.Timeout = TimeSpan.FromMinutes(5))
+            .UseSSRFProtection();
+        services.AddSingleton<CashuHttpClientFactory>();
+
         services.AddTransactionLinkProvider(CashuPmid, new CashuTransactionLinkProvider("cashu"));
 
         services.AddSingleton<CashuPaymentMethodHandler>();

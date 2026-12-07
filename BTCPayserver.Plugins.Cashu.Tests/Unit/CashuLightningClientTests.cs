@@ -23,7 +23,7 @@ public class CashuLightningClientTests
         TestDbFactory db,
         MintListener listener,
         string? secret = null
-    ) => new(FakeMint, StoreId, secret, db, listener, db.CreateMintManager(), TestNetwork);
+    ) => new(FakeMint, StoreId, secret, db, listener, db.CreateMintManager(), TestNetwork, TestMintClients.Factory);
 
     private static async Task SeedWalletConfig(CashuDbContextFactory db, Guid? secret = null)
     {

@@ -26,7 +26,7 @@ public class CashuPaymentTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CanEnableCashuPaymentMethod()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -50,7 +50,7 @@ public class CashuPaymentTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CashuCheckoutTabAppearsOnInvoice()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -75,7 +75,7 @@ public class CashuPaymentTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CanPayInTrustedMintsOnlyMode()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -136,7 +136,7 @@ public class CashuPaymentTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task RejectsUntrustedMintsInTrustedMintsOnlyMode()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -177,7 +177,7 @@ public class CashuPaymentTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CanPayInAutoConvertMode()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -200,7 +200,7 @@ public class CashuPaymentTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CanPayInHoldWhenTrustedMode()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -228,7 +228,7 @@ public class CashuPaymentTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task CanPayViaNut19PaymentRequest()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 

@@ -47,6 +47,10 @@ The invoice page displays a [NUT-18](https://github.com/cashubtc/nuts/blob/main/
 
 ---
 
+Mint HTTP requests use BTCPay Server's SSRF protection.
+For a mint on a private network, the server operator must allow its exact host and
+port using `BTCPAY_SSRFEXCEPTIONS` (for example, `mint.home.arpa:3338`).
+
 ## Wallet
 
 Each store has an embedded wallet. Proofs are grouped by mint and unit. From the wallet view, merchants can export any balance as a Cashu v4 token.

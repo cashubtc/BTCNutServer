@@ -24,7 +24,7 @@ public class FailedTransactionsApiTests(ITestOutputHelper helper) : UnitTestBase
     )
     {
         var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
         var (_, storeId) = await s.CreateNewStore();

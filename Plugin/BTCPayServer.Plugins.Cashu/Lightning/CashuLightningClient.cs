@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using BTCPayServer.Lightning;
+using BTCPayServer.Plugins.Cashu.CashuAbstractions;
 using BTCPayServer.Plugins.Cashu.Data;
 using BTCPayServer.Plugins.Cashu.Data.enums;
 using BTCPayServer.Plugins.Cashu.Data.Models;
@@ -25,7 +26,8 @@ public class CashuLightningClient(
     CashuDbContextFactory dbContextFactory,
     MintListener mintListener,
     MintManager mintManager,
-    Network network)
+    Network network,
+    CashuHttpClientFactory clientFactory)
     : ILightningClient
 {
     public string DisplayName => "Cashu";
@@ -45,9 +47,8 @@ public class CashuLightningClient(
     /// </summary>
     public async Task<LightningNodeInformation> GetInfo(CancellationToken cancellation = default)
     {
-        var info = await Wallet
-            .Create()
-            .WithMint(mintUrl)
+        using var infoWallet = clientFactory.CreateWallet(mintUrl.ToString());
+        var info = await infoWallet
             .WithKeysetSync(false)
             .GetInfo(false, cancellation);
 
@@ -84,9 +85,7 @@ public class CashuLightningClient(
 
         await using var db = dbContextFactory.CreateContext();
         var walletConfig = db.CashuWalletConfig.Single(w => w.StoreId == storeId);
-        using var wallet = Wallet
-            .Create()
-            .WithMint(mintUrl)
+        using var wallet = clientFactory.CreateWallet(mintUrl.ToString())
             .WithMnemonic(walletConfig.WalletMnemonic)
             .WithCounter(new DbCounter(dbContextFactory, storeId));
 
@@ -246,7 +245,7 @@ public class CashuLightningClient(
     public async Task<LightningNodeBalance> GetBalance(CancellationToken cancellation = default)
     {
         await using var db = dbContextFactory.CreateContext();
-        var wallet = Wallet.Create().WithMint(mintUrl);
+        using var wallet = clientFactory.CreateWallet(mintUrl.ToString());
         var keysets = await wallet.GetKeysets(false, cancellation);
         var keysetIdStrings = keysets.Select(k => k.Id).ToList();
         var amount = db.Proofs
@@ -299,9 +298,7 @@ public class CashuLightningClient(
             throw new InvalidOperationException("Invalid or null lightning client secret!");
         }
         // create melt quote 
-        using var wallet = Wallet
-            .Create()
-            .WithMint(mintUrl)
+        using var wallet = clientFactory.CreateWallet(mintUrl.ToString())
             .WithMnemonic(config.WalletMnemonic)
             .WithCounter(new DbCounter(dbContextFactory, storeId));
 

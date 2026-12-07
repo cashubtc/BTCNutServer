@@ -29,7 +29,7 @@ public class GreenfieldApiTests(ITestOutputHelper helper) : UnitTestBase(helper)
     )
     {
         var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
         var (_, storeId) = await s.CreateNewStore();
@@ -716,7 +716,7 @@ public class GreenfieldApiTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task PayInvoice_InvalidToken_Returns400()
     {
         var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await using var _ = s;
 
         var http = new HttpClient { BaseAddress = s.ServerUri };
@@ -736,7 +736,7 @@ public class GreenfieldApiTests(ITestOutputHelper helper) : UnitTestBase(helper)
     public async Task PayInvoice_UnknownInvoiceId_Returns400()
     {
         var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await using var _ = s;
 
         var token = await PlaywrightTesterCashuUtils.MintCashuTokenAsync(100);

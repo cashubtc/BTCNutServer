@@ -31,7 +31,8 @@ public class CashuPaymentService(
     StatefulWalletFactory statefulWalletFactory,
     CashuMeltHandler meltHandler,
     CashuSwapHandler swapHandler,
-    Logs logs)
+    Logs logs,
+    CashuHttpClientFactory clientFactory)
 {
 
     /// <summary>
@@ -162,7 +163,8 @@ public class CashuPaymentService(
         {
             return await CashuUtils.GetTokenSatRate(
                 token,
-                network.NBitcoinNetwork
+                network.NBitcoinNetwork,
+                clientFactory
             );
         }
         catch (HttpRequestException ex)

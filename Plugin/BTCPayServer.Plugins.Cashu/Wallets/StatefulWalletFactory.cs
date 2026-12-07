@@ -5,6 +5,7 @@ using BTCPayServer.Data;
 using BTCPayServer.Lightning;
 using BTCPayServer.Payments;
 using BTCPayServer.Payments.Lightning;
+using BTCPayServer.Plugins.Cashu.CashuAbstractions;
 using BTCPayServer.Plugins.Cashu.Data;
 using BTCPayServer.Plugins.Cashu.Services;
 using BTCPayServer.Services;
@@ -25,6 +26,7 @@ public class StatefulWalletFactory
     private readonly MintManager _mintManager;
     private readonly BTCPayNetworkProvider _networkProvider;
     private readonly ILogger<StatefulWalletFactory> _logger;
+    private readonly CashuHttpClientFactory _clientFactory;
 
     public StatefulWalletFactory(
         StoreRepository storeRepository,
@@ -34,7 +36,8 @@ public class StatefulWalletFactory
         CashuDbContextFactory cashuDbContextFactory,
         MintManager mintManager,
         BTCPayNetworkProvider networkProvider,
-        ILogger<StatefulWalletFactory> logger
+        ILogger<StatefulWalletFactory> logger,
+        CashuHttpClientFactory clientFactory
     )
     {
         _storeRepository = storeRepository;
@@ -45,6 +48,7 @@ public class StatefulWalletFactory
         _mintManager = mintManager;
         _networkProvider = networkProvider;
         _logger = logger;
+        _clientFactory = clientFactory;
     }
 
     public async Task<StatefulWallet> CreateAsync(
@@ -82,6 +86,7 @@ public class StatefulWalletFactory
             return new StatefulWallet(
                 lightningClient,
                 mintUrl,
+                _clientFactory,
                 unit,
                 privateRouteHints,
                 _cashuDbContextFactory,
@@ -92,6 +97,7 @@ public class StatefulWalletFactory
 
         return new StatefulWallet(
             mintUrl,
+            _clientFactory,
             unit,
             _cashuDbContextFactory,
             _mintManager,

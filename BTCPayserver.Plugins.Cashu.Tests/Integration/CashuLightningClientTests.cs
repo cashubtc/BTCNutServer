@@ -354,7 +354,8 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
             db,
             listener,
             db.CreateMintManager(),
-            TestNetwork
+            TestNetwork,
+            TestMintClients.Factory
         );
 
         return (client, listener);
@@ -426,11 +427,11 @@ public class CashuLightningClientTests(ITestOutputHelper helper) : IAsyncLifetim
 
         var customerClient = new CashuLightningClient(
             mintUri, customerStore, customerSecret.ToString(),
-            db, listener, mintManager, TestNetwork);
+            db, listener, mintManager, TestNetwork, TestMintClients.Factory);
 
         var merchantClient = new CashuLightningClient(
             mintUri, merchantStore, null,
-            db, listener, mintManager, TestNetwork);
+            db, listener, mintManager, TestNetwork, TestMintClients.Factory);
 
         // ── Step 1: Fund customer wallet via LND ─────────────────────────────
         helper.WriteLine("[1] Funding customer wallet via LND...");

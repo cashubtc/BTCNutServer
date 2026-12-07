@@ -29,6 +29,7 @@ public class TestDbFactory : CashuDbContextFactory
         var builder = new Npgsql.NpgsqlConnectionStringBuilder(pgConnStr)
         {
             Database = $"cashu_test_{Guid.NewGuid():N}",
+            Pooling = false,
         };
         opts = new DbContextOptionsBuilder<CashuDbContext>()
             .UseNpgsql(builder.ConnectionString)
@@ -49,7 +50,7 @@ public class TestDbFactory : CashuDbContextFactory
     public MintListener CreateMintListener(ITestOutputHelper? output = null) =>
         new(this, output != null
             ? new XunitLogger<MintListener>(output)
-            : NullLogger<MintListener>.Instance)
+            : NullLogger<MintListener>.Instance, TestMintClients.Factory)
         { CleanupInterval = TimeSpan.FromSeconds(3) };
 
     public MintManager CreateMintManager() => new(this);

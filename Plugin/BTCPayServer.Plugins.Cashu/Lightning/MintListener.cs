@@ -21,7 +21,8 @@ using Microsoft.Extensions.Logging;
 
 namespace BTCPayServer.Plugins.Cashu.Lightning;
 
-public class MintListener(CashuDbContextFactory dbContextFactory, ILogger<MintListener> logger)
+public class MintListener(CashuDbContextFactory dbContextFactory, ILogger<MintListener> logger,
+    CashuHttpClientFactory clientFactory)
     : IHostedService, IDisposable
 {
     /// <summary>
@@ -61,8 +62,8 @@ public class MintListener(CashuDbContextFactory dbContextFactory, ILogger<MintLi
             catch (OperationCanceledException) { }
         }
 
-        foreach (var registration in _listeners.Values)
-            registration.NotificationChannel.Writer.TryComplete();
+        // Lightning listeners may stop after this service. Their cancellation and disposal
+        // own the notification channels, so pending reads must remain cancellable until then.
 
         foreach (var (sub, subCts) in _activeSubscriptions.Values)
         {
@@ -320,7 +321,7 @@ public class MintListener(CashuDbContextFactory dbContextFactory, ILogger<MintLi
             {
                 try
                 {
-                    using var wallet = Wallet.Create().WithMint(payment.Mint);
+                    using var wallet = clientFactory.CreateWallet(payment.Mint);
                     var req = new PostMintRequest
                     {
                         Outputs = payment.OutputData.Select(o => o.BlindedMessage).ToArray(),
@@ -375,7 +376,7 @@ public class MintListener(CashuDbContextFactory dbContextFactory, ILogger<MintLi
     private async Task RecoverProofsAsync(
         CashuDbContext db, CashuLightningClientInvoice payment, CancellationToken ct)
     {
-        using var api = CashuUtils.GetCashuHttpClient(payment.Mint);
+        using var api = clientFactory.Create(payment.Mint);
 
         var req = new PostRestoreRequest
         {
@@ -536,7 +537,7 @@ public class MintListener(CashuDbContextFactory dbContextFactory, ILogger<MintLi
                     continue;
                 }
 
-                using var api = CashuUtils.GetCashuHttpClient(payment.Mint);
+                using var api = clientFactory.Create(payment.Mint);
                 var quote = await api.CheckMeltQuote<PostMeltQuoteBolt11Response>("bolt11", payment.QuoteId);
 
                 switch (quote.State)

@@ -28,7 +28,7 @@ public class MintFixture : IAsyncLifetime
         {
             try
             {
-                using var client = CashuUtils.GetCashuHttpClient(mintUrl);
+                using var client = TestMintClients.Factory.Create(mintUrl);
                 var info = await client.GetInfo();
                 if (info != null)
                 {

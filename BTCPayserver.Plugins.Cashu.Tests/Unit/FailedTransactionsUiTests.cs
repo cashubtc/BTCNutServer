@@ -80,7 +80,8 @@ public class FailedTransactionsUiTests
             db.CreateMintManager(),
             null!,
             null!,
-            NullLogger<UICashuWalletController>.Instance);
+            NullLogger<UICashuWalletController>.Instance,
+            TestMintClients.Factory);
 
         var httpContext = new DefaultHttpContext();
         httpContext.SetStoreData(store);

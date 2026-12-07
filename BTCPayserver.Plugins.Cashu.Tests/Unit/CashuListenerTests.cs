@@ -110,6 +110,22 @@ public class CashuListenerTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task MintServiceStops_WaitInvoiceRemainsCancellable()
+    {
+        var db = TestDbFactory.Create();
+        using var mintListener = db.CreateMintListener(output);
+        using var listener = new CashuListener(mintListener, StoreId, MintUrl);
+        using var cts = new CancellationTokenSource();
+        var waitTask = listener.WaitInvoice(cts.Token);
+
+        await mintListener.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(waitTask.IsCompleted);
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waitTask);
+    }
+
+    [Fact]
     public async Task MultipleListeners_SameMintStore_BothReceiveViaNotifyListeners()
     {
         var db = TestDbFactory.Create();

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http;
 using System.Threading.Tasks;
 using BTCPayServer.Lightning;
 using BTCPayServer.Plugins.Cashu.Errors;
@@ -18,35 +17,19 @@ namespace BTCPayServer.Plugins.Cashu.CashuAbstractions;
 public static class CashuUtils
 {
     /// <summary>
-    /// Factory for cashu client - creates new httpclient for given mint
-    /// </summary>
-    /// <param name="mintUrl"></param>
-    /// <returns></returns>
-    public static CashuHttpClient GetCashuHttpClient(string mintUrl)
-    {
-        //add trailing / so mint like https://mint.minibits.cash/Bitcoin will work correctly
-        var mintUri = new Uri(mintUrl + "/");
-        var client = new HttpClient { BaseAddress = mintUri };
-        //Some operations, like Melt can take a long time. But 5 minutes should be more than ok.
-        client.Timeout = TimeSpan.FromMinutes(5);
-        var cashuClient = new CashuHttpClient(client, true);
-        return cashuClient;
-    }
-
-    /// <summary>
     /// Calculate token worth - by requesting its mint quote for one proof its unit
     /// </summary>
     /// <param name="token">Encoded Cashu Token</param>
     /// <param name="network"></param>
     /// <returns>Token's worth</returns>
-    public static async Task<LightMoney> GetTokenSatRate(CashuToken token, Network network)
+    public static async Task<LightMoney> GetTokenSatRate(CashuToken token, Network network, CashuHttpClientFactory clientFactory)
     {
         var simplifiedToken = SimplifyToken(token);
 
-        return await GetTokenSatRate(simplifiedToken.Mint, simplifiedToken.Unit ?? "sat", network);
+        return await GetTokenSatRate(simplifiedToken.Mint, simplifiedToken.Unit ?? "sat", network, clientFactory);
     }
 
-    public static async Task<LightMoney> GetTokenSatRate(string mint, string unit, Network network)
+    public static async Task<LightMoney> GetTokenSatRate(string mint, string unit, Network network, CashuHttpClientFactory clientFactory)
     {
         if (String.IsNullOrWhiteSpace(mint))
         {
@@ -58,7 +41,7 @@ public static class CashuUtils
             throw new ArgumentNullException(nameof(unit));
         }
 
-        var cashuClient = GetCashuHttpClient(mint);
+        using var cashuClient = clientFactory.Create(mint);
 
         var mintQuote = await cashuClient.CreateMintQuote<
             PostMintQuoteBolt11Response,

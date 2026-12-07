@@ -40,6 +40,7 @@ public class StatefulWallet : IDisposable
     public StatefulWallet(
         ILightningClient lightningClient,
         string mint,
+        CashuHttpClientFactory clientFactory,
         string unit = "sat",
         bool privateRouteHints = false,
         CashuDbContextFactory? cashuDbContextFactory = null,
@@ -55,12 +56,13 @@ public class StatefulWallet : IDisposable
         _mintManager = mintManager;
         _storeId = storeId;
 
-        _wallet = (Wallet)Wallet.Create().WithMint(CashuUtils.GetCashuHttpClient(mint), true);
+        _wallet = (Wallet)clientFactory.CreateWallet(mint);
     }
 
     //In case of just swapping token and saving in db, store doesn't have to have lighting client configured
     public StatefulWallet(
         string mint,
+        CashuHttpClientFactory clientFactory,
         string unit = "sat",
         CashuDbContextFactory? cashuDbContextFactory = null,
         MintManager? mintManager = null,
@@ -73,9 +75,7 @@ public class StatefulWallet : IDisposable
         _mintManager = mintManager;
         _storeId = storeId;
 
-        _wallet = (Wallet)Wallet
-            .Create()
-            .WithMint(CashuUtils.GetCashuHttpClient(mint), true);
+        _wallet = (Wallet)clientFactory.CreateWallet(mint);
     }
 
     private async Task EnsureInitialized()

@@ -14,7 +14,7 @@ public class MintInfoTests(MintFixture fixture)
     public async Task GetMintInfo_ReturnsInfo(string mintType)
     {
         var url = mintType == "cdk" ? fixture.CdkMintUrl : fixture.NutshellMintUrl;
-        using var client = CashuUtils.GetCashuHttpClient(url);
+        using var client = TestMintClients.Factory.Create(url);
 
         var info = await client.GetInfo(TestContext.Current.CancellationToken);
 
@@ -27,7 +27,7 @@ public class MintInfoTests(MintFixture fixture)
     public async Task GetKeysets_ReturnsActiveKeyset(string mintType)
     {
         var url = mintType == "cdk" ? fixture.CdkMintUrl : fixture.NutshellMintUrl;
-        using var client = CashuUtils.GetCashuHttpClient(url);
+        using var client = TestMintClients.Factory.Create(url);
 
         var keysets = await client.GetKeysets(TestContext.Current.CancellationToken);
 
@@ -42,7 +42,7 @@ public class MintInfoTests(MintFixture fixture)
     public async Task CreateMintQuote_ReturnsBolt11Invoice(string mintType)
     {
         var url = mintType == "cdk" ? fixture.CdkMintUrl : fixture.NutshellMintUrl;
-        using var client = CashuUtils.GetCashuHttpClient(url);
+        using var client = TestMintClients.Factory.Create(url);
         var req = new PostMintQuoteBolt11Request() { Amount = 100UL, Unit = "sat" };
         var quote = await client.CreateMintQuote<
             PostMintQuoteBolt11Response,

@@ -23,7 +23,7 @@ public class CashuOnboardingTests(ITestOutputHelper helper) : UnitTestBase(helpe
     public async Task CanCreateCashuWallet()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -76,7 +76,7 @@ public class CashuOnboardingTests(ITestOutputHelper helper) : UnitTestBase(helpe
     public async Task CanRestoreEmptyCashuWallet()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -122,7 +122,7 @@ public class CashuOnboardingTests(ITestOutputHelper helper) : UnitTestBase(helpe
             NutshellMintUrl
         );
         await using var s = CreatePlaywrightTester();
-        var startTask = s.StartAsync();
+        var startTask = s.StartCashuAsync();
 
         await Task.WhenAll(cdkTask, nutshellTask, startTask);
         var cdkSats = await cdkTask;
@@ -230,7 +230,7 @@ public class CashuOnboardingTests(ITestOutputHelper helper) : UnitTestBase(helpe
     public async Task RestoreWalletShowsErrorForInvalidMnemonic()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
@@ -257,7 +257,7 @@ public class CashuOnboardingTests(ITestOutputHelper helper) : UnitTestBase(helpe
     public async Task CanInitWithoutLightning()
     {
         await using var s = CreatePlaywrightTester();
-        await s.StartAsync();
+        await s.StartCashuAsync();
         await s.RegisterNewUser(isAdmin: true);
         await s.SkipWizard();
 
