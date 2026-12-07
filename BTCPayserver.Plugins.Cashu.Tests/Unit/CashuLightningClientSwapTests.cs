@@ -193,6 +193,72 @@ public class CashuLightningClientSwapTests(ITestOutputHelper output) : IAsyncLif
     }
 
     /// <summary>
+    /// A paid melt must be committed even if the mint returns more change than it owes: the
+    /// fee arithmetic runs after the mint has spent the inputs, so a throw there would roll back
+    /// the payment and leave the spent proof available. 16 in at 1000 ppk for a 10-sat invoice
+    /// owes 5 change; the mint returns 7 (three blank outputs fit 4+2+1).
+    /// </summary>
+    [Fact]
+    public async Task Pay_MintReturnsTooMuchChange_CommitsPaymentWithZeroFee()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var mint = new FakeMint(inputFeePpk: 1000)
+        {
+            QuoteAmount = 10,
+            QuoteFeeReserve = 3,
+            MeltExtraChange = 2,
+        };
+        var (client, db) = await Setup(mint, 16);
+
+        var response = await client.Pay(Bolt11, ct);
+        output.WriteLine($"{response.Result} {response.ErrorDetail} fee {response.Details?.FeeAmount}");
+
+        Assert.Equal(PayResult.Ok, response.Result);
+        Assert.Single(mint.MeltRequests);
+        Assert.Equal(LightMoney.Satoshis(0), response.Details?.FeeAmount);
+        Assert.Equal([16UL], (await Proofs(db, ProofState.Spent)).Select(p => p.Amount));
+        Assert.Equal(7UL, (await Proofs(db, ProofState.Available)).Aggregate(0UL, (s, p) => s + p.Amount));
+        Assert.Empty(await Proofs(db, ProofState.Reserved));
+        await using var ctx = db.CreateContext();
+        var payment = await ctx.LightningPayments.AsNoTracking().SingleAsync(p => p.StoreId == StoreId, ct);
+        Assert.Equal("PAID", payment.QuoteState);
+        Assert.Equal(LightMoney.Satoshis(0), payment.FeeAmount);
+    }
+
+    /// <summary>
+    /// A processed swap must not make Pay throw even if the mint returns more value than it was
+    /// given (every output signed at twice its amount): the swap fee is then zero, not negative,
+    /// and the payment completes and is committed.
+    /// </summary>
+    [Fact]
+    public async Task Pay_SwapReturnsMoreThanItsInputs_CompletesWithoutThrowing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var mint = new FakeMint(inputFeePpk: 0)
+        {
+            QuoteAmount = 20,
+            QuoteFeeReserve = 2,
+            SwapSignsDoubleAmounts = true,
+        };
+        var (client, db) = await Setup(mint, 8, 8, 8);
+
+        var response = await client.Pay(Bolt11, ct);
+        output.WriteLine($"{response.Result} {response.ErrorDetail} fee {response.Details?.FeeAmount}");
+
+        Assert.Equal(PayResult.Ok, response.Result);
+        Assert.Single(mint.SwapRequests);
+        Assert.Single(mint.MeltRequests);
+        Assert.Empty(await Proofs(db, ProofState.Reserved));
+        Assert.Equal(3, (await Proofs(db, ProofState.Spent)).Count(p => p.Amount == 8));
+        await using var ctx = db.CreateContext();
+        var payment = await ctx.LightningPayments.AsNoTracking().SingleAsync(p => p.StoreId == StoreId, ct);
+        Assert.Equal("PAID", payment.QuoteState);
+        Assert.NotNull(payment.FeeAmount);
+        Assert.True(payment.FeeAmount >= LightMoney.Zero);
+        Assert.Equal(payment.FeeAmount, response.Details?.FeeAmount);
+    }
+
+    /// <summary>
     /// With several attempts for one payment hash, GetPayment reports the settled attempt even
     /// when a later one failed, otherwise the latest attempt. Rows are inserted so that the
     /// insertion order disagrees with the expected answer.

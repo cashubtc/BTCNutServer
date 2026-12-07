@@ -441,7 +441,10 @@ public class CashuLightningClient(
                     };
                 }
 
-                swapFee = checked(selectedTotal - swapped.Aggregate(0UL, (sum, p) => checked(sum + p.Amount)));
+                // the mint has processed the swap, so this must not throw: a mint returning more
+                // than it was given would make the fee negative - treat that as no swap fee
+                var swappedTotal = swapped.Aggregate(UInt128.Zero, (sum, p) => sum + p.Amount);
+                swapFee = swappedTotal >= selectedTotal ? 0 : (ulong)(selectedTotal - swappedTotal);
                 var toMeltStored = StoredProof
                     .FromBatch(split.Send, storeId, ProofState.Reserved, payment.Id).ToList();
                 db.Proofs.AddRange(toMeltStored);
@@ -492,8 +495,12 @@ public class CashuLightningClient(
         if (changeProofs.Count > 0)
             db.Proofs.AddRange(StoredProof.FromBatch(changeProofs, storeId, ProofState.Available));
 
-        var change = changeProofs.Aggregate(0UL, (sum, p) => checked(sum + p.Amount));
-        var fee = LightMoney.Satoshis(checked((long)(meltTotal - change - quote.Amount + swapFee)));
+        // the mint has paid the invoice and spent the inputs, and only the commit below records
+        // that, so nothing here may throw. The fee is what the wallet spent beyond the invoice;
+        // a mint returning more change than it could owe would make it negative - record zero.
+        var change = changeProofs.Aggregate(Int128.Zero, (sum, p) => sum + p.Amount);
+        var spentBeyondInvoice = (Int128)meltTotal + swapFee - change - quote.Amount;
+        var fee = LightMoney.Satoshis((long)Int128.Clamp(spentBeyondInvoice, 0, long.MaxValue));
         payment.QuoteState = "PAID";
         payment.PaidAt = DateTimeOffset.UtcNow;
         payment.Preimage = meltQuote.PaymentPreimage ?? string.Empty;

@@ -58,6 +58,12 @@ public sealed class FakeMint : IAsyncDisposable
     /// </summary>
     public bool SwapSignsEverythingAsOneSat { get; set; }
 
+    /// <summary>Misbehaving mint: signs every swap output at twice the requested amount.</summary>
+    public bool SwapSignsDoubleAmounts { get; set; }
+
+    /// <summary>Misbehaving mint: returns this much more melt change than it owes.</summary>
+    public ulong MeltExtraChange { get; set; }
+
     public List<PostSwapRequest> SwapRequests { get; } = new();
     public List<PostMeltRequest> MeltRequests { get; } = new();
 
@@ -201,7 +207,7 @@ public sealed class FakeMint : IAsyncDisposable
                     if (inputTotal - Fee(request.Inputs) != outputTotal)
                         return Error($"unbalanced swap: inputs {inputTotal}, fee {Fee(request.Inputs)}, outputs {outputTotal}");
                     var signatures = request.Outputs
-                        .Select(o => Sign(SwapSignsEverythingAsOneSat ? 1UL : o.Amount, o.B_))
+                        .Select(o => Sign(SwapSignsEverythingAsOneSat ? 1UL : SwapSignsDoubleAmounts ? o.Amount * 2 : o.Amount, o.B_))
                         .ToArray();
                     return Ok(new PostSwapResponse { Signatures = signatures });
                 }
@@ -217,7 +223,7 @@ public sealed class FakeMint : IAsyncDisposable
                     if (inputTotal < fee + quote.Amount)
                         return Error($"insufficient inputs: {inputTotal}, needs {fee + quote.Amount}");
                     // NUT-08: return the overpayment on the blank outputs, in order (no routing fee here)
-                    var changeAmounts = PowersOfTwo(inputTotal - fee - quote.Amount);
+                    var changeAmounts = PowersOfTwo(inputTotal - fee - quote.Amount + MeltExtraChange);
                     var outputs = request.Outputs ?? [];
                     quote.Change = changeAmounts.Take(outputs.Length)
                         .Select((amount, i) => Sign(amount, outputs[i].B_))
