@@ -218,8 +218,14 @@ public class CashuLightningClient(
         CancellationToken cancellation = default)
     {
         await using var db = dbContextFactory.CreateContext();
+        // an invoice can have several attempts (a failed one, then a successful retry):
+        // report the settled one if any, otherwise the latest
         var payment = await db.LightningPayments
-            .FirstOrDefaultAsync(p => p.PaymentHash == paymentHash && p.StoreId == storeId, cancellation);
+            .Where(p => p.PaymentHash == paymentHash && p.StoreId == storeId)
+            .OrderByDescending(p => p.QuoteState == "PAID")
+            .ThenByDescending(p => p.CreatedAt)
+            .ThenByDescending(p => p.Id)
+            .FirstOrDefaultAsync(cancellation);
         return payment?.ToLightningPayment();
     }
 
@@ -305,11 +311,16 @@ public class CashuLightningClient(
             .WithMnemonic(config.WalletMnemonic)
             .WithCounter(new DbCounter(dbContextFactory, storeId));
 
-        var handler = await wallet
+        const string unit = "sat";
+        // only the quote is used from this handler; the empty blank-output list stops the
+        // builder deriving fee-reserve outputs (and advancing the counter) that would go unused.
+        // The melt handler is built below, once the blank outputs are known.
+        var quote = (await wallet
             .CreateMeltQuote()
+            .WithUnit(unit)
+            .WithBlankOutputs(new List<OutputData>())
             .WithInvoice(bolt11)
-            .ProcessAsyncBolt11(cancellation);
-        var quote = handler.GetQuote();
+            .ProcessAsyncBolt11(cancellation)).GetQuote();
 
         if (!BOLT11PaymentRequest.TryParse(bolt11, out var bolt11Parsed, network))
             throw new Exception($"Failed to parse BOLT11: {bolt11}");
@@ -317,7 +328,6 @@ public class CashuLightningClient(
             ?? throw new Exception("BOLT11 missing payment hash");
 
         // save payment record before touching proofs
-        var blankOutputs = handler is MeltHandlerBolt11 h ? h.GetBlankOutputs() : null;
         var payment = new CashuLightningClientPayment
         {
             StoreId = storeId,
@@ -328,7 +338,6 @@ public class CashuLightningClient(
             Bolt11 = bolt11,
             Amount = LightMoney.Satoshis((long)quote.Amount),
             CreatedAt = DateTimeOffset.UtcNow,
-            BlankOutputs = blankOutputs,
         };
         db.LightningPayments.Add(payment);
         await db.SaveChangesAsync(cancellation);
@@ -366,6 +375,19 @@ public class CashuLightningClient(
             selectedTotal = sendResponse.Send.Aggregate(0UL, (acc, p) => acc + p.Amount);
         }
 
+        // the selector returns no proofs when the balance cannot cover the target; nothing
+        // has been reserved or sent to the mint yet, so drop the payment record and fail cleanly
+        if (sendResponse.Send.Count == 0 || selectedTotal < targetAmount)
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            return new PayResponse
+            {
+                Result = PayResult.Error,
+                ErrorDetail = $"Insufficient balance: payment needs {targetAmount} sat " +
+                              "including fee reserve and input fees"
+            };
+        }
+
         foreach (var proof in sendResponse.Send)
         {
             proofMap[proof].Status = ProofState.Reserved;
@@ -376,22 +398,53 @@ public class CashuLightningClient(
         var meltInputs = sendResponse.Send;
         var reservedProofs = sendResponse.Send.Select(p => proofMap[p]).ToList();
 
+        // Derive blanks before spending any swap inputs. Swap fees and retained
+        // proofs can only reduce the amount the mint will need to return.
+        var changeBound = checked(selectedTotal - inputFee - quote.Amount);
+        var capacity = DotNut.Abstractions.Utils.CalculateNumberOfBlankOutputs(changeBound);
+        var outputs = capacity == 0 ? [] :
+            await wallet.CreateOutputs(Enumerable.Repeat(1UL, capacity), unit, cancellation);
+        ulong swapFee = 0;
         if (selectedTotal > targetAmount)
         {
             var denominationLoss = selectedTotal - targetAmount;
             var swapFeeEstimate = sendResponse.Send.ComputeFee(keysetFees);
 
-            if (denominationLoss > swapFeeEstimate)
+            if (denominationLoss > swapFeeEstimate
+                && await SwapOutputsCanFundMeltAsync(selectedTotal - swapFeeEstimate))
             {
                 var swapped = await wallet.Swap()
                     .FromInputs(sendResponse.Send)
                     .ProcessAsync(cancellation);
 
-                var split = await wallet.SelectProofsToSend(swapped, targetAmount, true, cancellation);
+                var split = await wallet.SelectProofsToSend(swapped, baseTarget, true, cancellation);
 
                 foreach (var proof in sendResponse.Send)
                     proofMap[proof].Status = ProofState.Spent;
 
+                if (split.Send.Count == 0)
+                {
+                    // the mint has spent the swap inputs, so keep the swap's result even though
+                    // its proofs cannot fund the melt (e.g. the mint returned fewer or smaller
+                    // proofs than requested): inputs stay spent, every swapped proof becomes
+                    // available, and nothing is sent to melt. Not cancellable, like
+                    // CommitUnsettledPaymentAsync - dropping this state would strand the proofs.
+                    db.Proofs.AddRange(StoredProof.FromBatch(swapped, storeId, ProofState.Available));
+                    payment.QuoteState = "UNPAID";
+                    await db.SaveChangesAsync(CancellationToken.None);
+                    await tx.CommitAsync(CancellationToken.None);
+                    return new PayResponse
+                    {
+                        Result = PayResult.Error,
+                        ErrorDetail = "The mint's swap returned proofs that cannot cover the payment " +
+                                      "after input fees; they were kept in the wallet"
+                    };
+                }
+
+                // the mint has processed the swap, so this must not throw: a mint returning more
+                // than it was given would make the fee negative - treat that as no swap fee
+                var swappedTotal = swapped.Aggregate(UInt128.Zero, (sum, p) => sum + p.Amount);
+                swapFee = swappedTotal >= selectedTotal ? 0 : (ulong)(selectedTotal - swappedTotal);
                 var toMeltStored = StoredProof
                     .FromBatch(split.Send, storeId, ProofState.Reserved, payment.Id).ToList();
                 db.Proofs.AddRange(toMeltStored);
@@ -403,6 +456,14 @@ public class CashuLightningClient(
                 reservedProofs = toMeltStored;
             }
         }
+
+        var meltTotal = meltInputs.Aggregate(0UL, (sum, p) => checked(sum + p.Amount));
+        // The mint can return any excess left after input fees and the invoice.
+        var maxChange = checked(meltTotal - meltInputs.ComputeFee(keysetFees) - quote.Amount);
+        var outputCount = DotNut.Abstractions.Utils.CalculateNumberOfBlankOutputs(maxChange);
+        var blankOutputs = outputs.Take(outputCount).ToList();
+        payment.BlankOutputs = blankOutputs;
+        var handler = new MeltHandlerBolt11(wallet, quote, blankOutputs);
 
         // NUT-05 melts can settle asynchronously: the mint may answer with PENDING while the
         // lightning payment is in flight, and may still fail it afterwards. Only the quote state
@@ -434,21 +495,46 @@ public class CashuLightningClient(
         if (changeProofs.Count > 0)
             db.Proofs.AddRange(StoredProof.FromBatch(changeProofs, storeId, ProofState.Available));
 
-        var fee = targetAmount
-                  - changeProofs.Aggregate(0UL, (acc, p) => acc + p.Amount)
-                  - quote.Amount;
+        // the mint has paid the invoice and spent the inputs, and only the commit below records
+        // that, so nothing here may throw. The fee is what the wallet spent beyond the invoice;
+        // a mint returning more change than it could owe would make it negative - record zero.
+        var change = changeProofs.Aggregate(Int128.Zero, (sum, p) => sum + p.Amount);
+        var spentBeyondInvoice = (Int128)meltTotal + swapFee - change - quote.Amount;
+        var fee = LightMoney.Satoshis((long)Int128.Clamp(spentBeyondInvoice, 0, long.MaxValue));
         payment.QuoteState = "PAID";
         payment.PaidAt = DateTimeOffset.UtcNow;
         payment.Preimage = meltQuote.PaymentPreimage ?? string.Empty;
-        payment.FeeAmount = LightMoney.Satoshis((long)fee);
+        payment.FeeAmount = fee;
         await db.SaveChangesAsync(cancellation);
         await tx.CommitAsync(cancellation);
 
         return new PayResponse
         {
             Result = PayResult.Ok,
-            Details = new() { FeeAmount = LightMoney.Satoshis((long)fee) }
+            Details = new() { FeeAmount = fee }
         };
+
+        // A swap only helps if its outputs can still fund the melt after their own input fees:
+        // with high keyset fees, small swap outputs may be worth less than the proofs they
+        // replace. DotNut splits the swapped amount into the active keyset's denominations,
+        // so predict those proofs and run the same selection the melt will make on them.
+        async Task<bool> SwapOutputsCanFundMeltAsync(ulong swapAmount)
+        {
+            var keysetId = await wallet.GetActiveKeysetId(unit, cancellation);
+            var keyset = keysetId is null ? null : await wallet.GetKeys(keysetId, true, false, cancellation);
+            if (keysetId is null || keyset is null)
+                return false;
+            var predicted = DotNut.Abstractions.Utils.SplitToProofsAmounts(swapAmount, keyset.Keys)
+                .Select(amount => new Proof
+                {
+                    Amount = amount,
+                    Id = keysetId,
+                    Secret = new StringSecret(Guid.NewGuid().ToString())
+                })
+                .ToList();
+            var selection = await wallet.SelectProofsToSend(predicted, baseTarget, true, cancellation);
+            return selection.Send.Count > 0;
+        }
 
         // commits the reservation (payment PENDING, inputs Reserved) so the reconciler owns
         // the outcome. not cancellable - dropping this state would strand the proofs.
