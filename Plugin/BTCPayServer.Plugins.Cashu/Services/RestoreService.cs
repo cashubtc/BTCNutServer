@@ -272,6 +272,17 @@ public class RestoreService : IHostedService
 
         var proofList = proofs.ToList();
 
+        // Balances and proof checks find a proof's mint through its keyset in MintKeys, which
+        // only StatefulWallet fills - a restore on an instance that never used this mint would
+        // otherwise save proofs no balance can count. Store the keysets before the proofs.
+        foreach (var keysetId in proofList.Select(p => p.Id).Distinct())
+        {
+            var keyset = await wallet.GetKeys(keysetId, true, false, ct)
+                ?? throw new InvalidOperationException(
+                    $"Mint {mintUrl} returned no keys for keyset {keysetId}");
+            await _mintManager.SaveKeyset(mintUrl, keysetId, keyset.Keys, keyset.Unit);
+        }
+
         var keysetUnits = await wallet.GetActiveKeysetIdsWithUnits(ct);
         var amountsPerUnit = new Dictionary<string, ulong>();
 
