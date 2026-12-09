@@ -60,7 +60,7 @@ public class CashuPaymentMethodHandler(
         );
         context.Prompt.Destination = paymentRequest;
 
-        if (cashuConfig.PaymentModel == CashuPaymentModel.HoldWhenTrusted)
+        if (cashuConfig.PaymentModel is CashuPaymentModel.HoldWhenTrusted or CashuPaymentModel.AutoConvert)
         {
             if (!store.IsLightningEnabled(_network.CryptoCode))
             {
