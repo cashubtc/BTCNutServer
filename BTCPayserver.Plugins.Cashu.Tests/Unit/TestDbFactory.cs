@@ -29,6 +29,7 @@ public class TestDbFactory : CashuDbContextFactory
         var builder = new Npgsql.NpgsqlConnectionStringBuilder(pgConnStr)
         {
             Database = $"cashu_test_{Guid.NewGuid():N}",
+            Pooling = false,
         };
         opts = new DbContextOptionsBuilder<CashuDbContext>()
             .UseNpgsql(builder.ConnectionString)

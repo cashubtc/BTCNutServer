@@ -561,15 +561,17 @@ public class MintListener(CashuDbContextFactory dbContextFactory, ILogger<MintLi
                             .Where(p => p.Status == ProofState.Reserved).ToList();
                         if (reservedProofs.Count > 0)
                         {
+                            // NUT-07 identifies a proof by Y = hash_to_curve(secret)
+                            var proofsByY = reservedProofs.ToDictionary(p => ((PubKey)p.Secret.ToCurve()).ToString());
                             var checkReq = new PostCheckStateRequest
                             {
-                                Ys = reservedProofs.Select(p => p.C.ToString()).ToArray()
+                                Ys = proofsByY.Keys.ToArray()
                             };
                             var checkRes = await api.CheckState(checkReq);
                             var stateMap = checkRes.States.ToDictionary(s => s.Y, s => s.State);
-                            foreach (var proof in reservedProofs)
+                            foreach (var (y, proof) in proofsByY)
                             {
-                                var mintState = stateMap.GetValueOrDefault(proof.C.ToString());
+                                var mintState = stateMap.GetValueOrDefault(y);
                                 proof.Status = mintState == StateResponseItem.TokenState.SPENT
                                     ? ProofState.Spent
                                     : ProofState.Available;
