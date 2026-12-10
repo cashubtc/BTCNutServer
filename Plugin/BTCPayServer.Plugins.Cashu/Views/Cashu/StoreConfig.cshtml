@@ -130,6 +130,12 @@
             </div>
             
         }
+        else
+        {
+            @* keep the current settings when saving, they are only shown while Cashu is enabled *@
+            <input type="hidden" asp-for="PaymentAcceptanceModel" disabled="@(!Model.HasLightningNodeConnected)"/>
+            <input type="hidden" asp-for="TrustedMintsUrls"/>
+        }
         
         <div class="mt-4">
             <button type="submit" id="page-primary" class="btn btn-primary">Save Configuration</button>
